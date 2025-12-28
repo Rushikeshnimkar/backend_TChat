@@ -1,32 +1,36 @@
 import { NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { createClient } from '@/lib/supabase';
 
 // GET: Fetch last 50 messages
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const limit = parseInt(searchParams.get('limit') || '50');
 
-    // If credentials aren't set, return mock data to prevent crash
-    if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
+    // Check if credentials are configured
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
         return NextResponse.json([
-            { id: 1, user: 'System', text: 'Supabase not connected. Please set .env.local', timestamp: Date.now() }
+            { id: 1, user: 'System', text: 'Supabase not connected. Please set environment variables.', timestamp: Date.now() }
         ]);
     }
 
-    const { data, error } = await supabase
-        .from('messages')
-        .select('*')
-        .order('timestamp', { ascending: false }) // Get latest
-        .limit(limit);
+    try {
+        const supabase = await createClient();
 
-    if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        const { data, error } = await supabase
+            .from('messages')
+            .select('*')
+            .order('timestamp', { ascending: false })
+            .limit(limit);
+
+        if (error) {
+            return NextResponse.json({ error: error.message }, { status: 500 });
+        }
+
+        // Return in chronological order (oldest first for chat)
+        return NextResponse.json(data ? data.reverse() : []);
+    } catch (err) {
+        return NextResponse.json({ error: 'Failed to connect to database' }, { status: 500 });
     }
-
-    // Reverse to show oldest first in chat flow if needed, but usually chat needs latest at bottom.
-    // The CLI app might handle rendering order. Let's return as is (latest first) or reverse it here.
-    // Standard is usually returning chronological order for chat logs.
-    return NextResponse.json(data ? data.reverse() : []);
 }
 
 // POST: Send a new message
@@ -40,9 +44,11 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'Missing user or text' }, { status: 400 });
         }
 
-        if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
+        if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
             return NextResponse.json({ success: true, warning: 'Mock mode: Supabase not connected' });
         }
+
+        const supabase = await createClient();
 
         const { error } = await supabase
             .from('messages')
